@@ -96,6 +96,7 @@ Launcher logs are inside the generated app at:
 - The builder downloads checksum-verified Wine, Sikarugir, and 7-Zip components.
 - The Steam wrapper downloads Valve's installer and rejects it if its SHA-256 changes.
 - The OpenGL workaround installs a matching facade at `/Users/Shared/rgtc_gl.dylib` when the generated app launches.
+- The Wine crash debugger is removed. Crash output goes to `launcher.log` instead of opening `winedbg`.
 - Do not redistribute a generated local-copy app or DMG because it contains your game files.
 - This is an unofficial compatibility project. It is not affiliated with Valve or Overhype Studios.
 

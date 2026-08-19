@@ -454,7 +454,7 @@ enum WinemacPatcher {
 }
 
 public final class BattleBrothersBuilder {
-    public static let version = "0.2.0"
+    public static let version = "0.2.1"
 
     private let fileManager = FileManager.default
     private let options: BuildOptions
@@ -632,6 +632,7 @@ public final class BattleBrothersBuilder {
 
         try fileManager.moveItem(at: originalApp, to: app)
         try runner.run("/usr/bin/ditto", [engine.path, installedEngine.path])
+        try removeWineDebugger(in: app)
         try configureInfoPlist(in: app, gameVersion: gameVersion)
         try installLauncher(in: app)
         try installIcon(in: app)
@@ -713,7 +714,28 @@ public final class BattleBrothersBuilder {
             "reg", "add", "HKCU\\Software\\Wine\\Mac Driver",
             "/v", "RetinaMode", "/t", "REG_SZ", "/d", "N", "/f"
         ], environment: environment)
+        for key in [
+            "HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug",
+            "HKLM\\Software\\Wow6432Node\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug"
+        ] {
+            try runner.run(wine.path, ["reg", "delete", key, "/v", "Debugger", "/f"], environment: environment)
+            try runner.run(wine.path, [
+                "reg", "add", key, "/v", "Auto", "/t", "REG_SZ", "/d", "0", "/f"
+            ], environment: environment)
+        }
         try runner.run(wineserver.path, ["-w"], environment: environment)
+    }
+
+    private func removeWineDebugger(in app: URL) throws {
+        for path in [
+            "Contents/SharedSupport/wswine/lib/wine/i386-windows/winedbg.exe",
+            "Contents/SharedSupport/wswine/lib/wine/x86_64-windows/winedbg.exe"
+        ] {
+            let debugger = app.appendingPathComponent(path)
+            if fileManager.fileExists(atPath: debugger.path) {
+                try fileManager.removeItem(at: debugger)
+            }
+        }
     }
 
     private func installCompatibility(in app: URL, work: URL) throws {
@@ -807,6 +829,20 @@ public final class BattleBrothersBuilder {
         guard mappings == ["c:"] else {
             throw BuilderFailure.message("Verification failed: unexpected host drive mappings remain.")
         }
+        let debuggerPaths = [
+            "Contents/SharedSupport/wswine/lib/wine/i386-windows/winedbg.exe",
+            "Contents/SharedSupport/wswine/lib/wine/x86_64-windows/winedbg.exe"
+        ]
+        guard debuggerPaths.allSatisfy({ !fileManager.fileExists(atPath: app.appendingPathComponent($0).path) }) else {
+            throw BuilderFailure.message("Verification failed: the Wine crash debugger is still present.")
+        }
+        let systemRegistry = try String(
+            contentsOf: app.appendingPathComponent("Contents/SharedSupport/prefix/system.reg"),
+            encoding: .utf8
+        )
+        guard !systemRegistry.contains("\"Debugger\"=\"winedbg") else {
+            throw BuilderFailure.message("Verification failed: automatic Wine crash debugging is still registered.")
+        }
     }
 
     private func publish(app: URL, gameVersion: String?, work: URL) throws -> BuildResult {
@@ -876,6 +912,7 @@ public final class BattleBrothersBuilder {
             "Wine runtime: \(LockedDependencies.engine.version)",
             "Wine SHA-256: \(LockedDependencies.engine.sha256)",
             "Renderer: WineD3D / Apple OpenGL compatibility facade",
+            "Wine crash debugger: removed",
             "Host drive mappings: C: only",
             "Code signature: ad hoc, verified",
             "Game launched during build: no"
