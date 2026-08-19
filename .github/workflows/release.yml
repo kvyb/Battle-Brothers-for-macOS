@@ -1,0 +1,33 @@
+name: Release CLI
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: swift test
+      - name: Confirm no game content is present
+        run: ./scripts/check-no-game-content.sh
+      - name: Build universal CLI
+        run: |
+          swift build -c release --arch arm64 --arch x86_64
+          BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+          mkdir -p dist/Battle-Brothers-for-macOS
+          cp "$BIN_DIR/battle-brothers-macos" dist/Battle-Brothers-for-macOS/
+          cp -R "$BIN_DIR/BattleBrothersForMacOS_BattleBrothersBuilder.bundle" dist/Battle-Brothers-for-macOS/
+          codesign --force --sign - dist/Battle-Brothers-for-macOS/battle-brothers-macos
+          cp README.md LICENSE THIRD_PARTY_NOTICES.md Dependencies.lock.json dist/Battle-Brothers-for-macOS/
+          ditto --norsrc --noextattr -c -k --keepParent dist/Battle-Brothers-for-macOS Battle-Brothers-for-macOS.zip
+      - name: Publish
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Battle-Brothers-for-macOS.zip
+          generate_release_notes: true
