@@ -1,8 +1,8 @@
 # Battle Brothers for macOS
 
-Builds a macOS app from **your own Windows copy** of Battle Brothers.
+Build a macOS app for your **Steam or Windows copy** of Battle Brothers.
 
-No game files are included or uploaded.
+No game files, Steam installer, or Steam credentials are included or uploaded.
 
 ## You need
 
@@ -10,23 +10,41 @@ No game files are included or uploaded.
 - macOS 13 or newer
 - Rosetta 2
 - Xcode Command Line Tools
-- Battle Brothers Windows files
 - Internet for the first build
+- Either a Steam account that owns Battle Brothers or your Windows game files
 
-## Do this
+## 1. Download
 
-1. Download `Battle-Brothers-for-macOS.zip` from [Releases](../../releases/latest).
-2. Unzip it and open Terminal.
-3. Run:
+Get `Battle-Brothers-for-macOS.zip` from [Releases](../../releases/latest), unzip it, then open Terminal:
 
 ```bash
 cd ~/Downloads/Battle-Brothers-for-macOS
+```
+
+## 2. Pick one
+
+### Steam
+
+```bash
+./battle-brothers-macos steam
+```
+
+Then:
+
+1. Open the DMG created on your Desktop.
+2. Drag `Battle Brothers.app` to Applications.
+3. Open the app. It downloads and verifies Valve's official Steam installer.
+4. Sign in, install Battle Brothers, then open the app again to play.
+
+Your password and Steam Guard stay inside Valve's Steam client.
+
+### Local Windows copy
+
+```bash
 ./battle-brothers-macos build
 ```
 
-4. Pick your RAR, ZIP, 7Z, extracted game folder, or `BattleBrothers.exe`.
-5. Open the DMG created on your Desktop.
-6. Drag `Battle Brothers.app` to Applications.
+Pick your RAR, ZIP, 7Z, extracted game folder, or `BattleBrothers.exe`.
 
 You can also give the path directly:
 
@@ -39,7 +57,8 @@ You can also give the path directly:
 ```text
 Desktop/Battle Brothers macOS/
 ├── Battle Brothers.app
-├── Battle-Brothers-macOS.dmg
+├── Battle-Brothers-Steam-macOS.dmg  # Steam mode
+├── Battle-Brothers-macOS.dmg        # Local-copy mode
 └── BUILD-REPORT.txt
 ```
 
@@ -53,7 +72,7 @@ If macOS blocks it:
 
 ## Updating
 
-Saves live inside the generated app. Back them up before replacing it:
+Steam, the game, and saves live inside the generated app. Back up this folder before replacing it:
 
 `Contents/SharedSupport/prefix/drive_c/users/<your user>/AppData/Roaming/Battle Brothers/`
 
@@ -61,22 +80,24 @@ Saves live inside the generated app. Back them up before replacing it:
 
 ```bash
 ./battle-brothers-macos doctor
+./battle-brothers-macos steam --verbose
 ./battle-brothers-macos build "/path/to/game.rar" --verbose
 ```
 
-Logs are inside the generated app at:
+Launcher logs are inside the generated app at:
 
 `Contents/SharedSupport/prefix/drive_c/users/<your user>/AppData/Roaming/Battle Brothers/macOS-wrapper/launcher.log`
 
 ## Important
 
 - Tested with Battle Brothers `1.5.2.3` on Apple Silicon.
-- Windows installers are not supported. Supply an installed or portable game folder instead.
-- Automatic Steam-client installation is not included in this first release.
+- Steam mode uses app ID `365360` and downloads the game from the user's Steam account.
+- Local mode does not support Windows installers. Supply an installed or portable game folder.
 - The builder downloads checksum-verified Wine, Sikarugir, and 7-Zip components.
+- The Steam wrapper downloads Valve's installer and rejects it if its SHA-256 changes.
 - The OpenGL workaround installs a matching facade at `/Users/Shared/rgtc_gl.dylib` when the generated app launches.
-- Do not redistribute the generated app or DMG because it contains your game files.
-- This is an unofficial compatibility project. It is not affiliated with Overhype Studios.
+- Do not redistribute a generated local-copy app or DMG because it contains your game files.
+- This is an unofficial compatibility project. It is not affiliated with Valve or Overhype Studios.
 
 ## Build from source
 

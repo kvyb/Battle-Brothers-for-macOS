@@ -67,7 +67,7 @@ final class BuilderTests: XCTestCase {
     }
 
     func testLauncherUsesPrivatePrefixFacadeAndWineD3D() {
-        let script = Launcher.script
+        let script = Launcher.script(for: .gameFiles(temporary))
         XCTAssertTrue(script.contains("SharedSupport/prefix"))
         XCTAssertTrue(script.contains("/Users/Shared/rgtc_gl.dylib"))
         XCTAssertTrue(script.contains("opengl32=b"))
@@ -75,6 +75,19 @@ final class BuilderTests: XCTestCase {
         XCTAssertTrue(script.contains("WINDOWS_USER"))
         XCTAssertFalse(script.contains("DXVK_LOG_LEVEL"))
         XCTAssertFalse(script.contains("D3DMETAL"))
+    }
+
+    func testSteamLauncherBootstrapsVerifiedValveClientAndBattleBrothers() {
+        let script = Launcher.script(for: .steam)
+        XCTAssertTrue(script.contains(LockedDependencies.steamInstaller.url.absoluteString))
+        XCTAssertTrue(script.contains(LockedDependencies.steamInstaller.sha256))
+        XCTAssertTrue(script.contains("SteamSetup.exe"))
+        XCTAssertTrue(script.contains("appmanifest_365360.acf"))
+        XCTAssertTrue(script.contains("steam://install/365360"))
+        XCTAssertTrue(script.contains("-applaunch 365360"))
+        XCTAssertTrue(script.contains("/Users/Shared/rgtc_gl.dylib"))
+        XCTAssertTrue(script.contains("opengl32=b"))
+        XCTAssertFalse(script.contains("__STEAM_INSTALLER_"))
     }
 
     func testAppPlistUsesForegroundOpenGLConfiguration() throws {
@@ -88,7 +101,7 @@ final class BuilderTests: XCTestCase {
             options: 0
         ).write(to: plistURL)
 
-        let options = BuildOptions(source: temporary, outputDirectory: temporary, cacheDirectory: temporary)
+        let options = BuildOptions(source: .gameFiles(temporary), outputDirectory: temporary, cacheDirectory: temporary)
         try BattleBrothersBuilder(options: options).configureInfoPlist(in: app, gameVersion: "1.5.2.3")
 
         let data = try Data(contentsOf: plistURL)
@@ -101,6 +114,24 @@ final class BuilderTests: XCTestCase {
         XCTAssertEqual(output["D3DMETAL"] as? Int, 0)
         XCTAssertEqual(output["CFBundleIconFile"] as? String, "BattleBrothers.icns")
         XCTAssertEqual(output["LSMinimumSystemVersion"] as? String, "13.0")
+    }
+
+    func testSteamAppPlistLaunchesItsPrivateSteamClient() throws {
+        let app = temporary.appendingPathComponent("Battle Brothers.app", isDirectory: true)
+        let contents = app.appendingPathComponent("Contents", isDirectory: true)
+        let plistURL = contents.appendingPathComponent("Info.plist")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: [:], format: .xml, options: 0).write(to: plistURL)
+
+        let options = BuildOptions(source: .steam, outputDirectory: temporary, cacheDirectory: temporary)
+        try BattleBrothersBuilder(options: options).configureInfoPlist(in: app, gameVersion: nil)
+
+        let data = try Data(contentsOf: plistURL)
+        let output = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+        )
+        XCTAssertEqual(output["CFBundleIdentifier"] as? String, "io.github.kvyb.BattleBrothersForMacOS.Steam")
+        XCTAssertEqual(output["Program Name and Path"] as? String, "/Program Files (x86)/Steam/steam.exe")
     }
 
     func testBundledCompatibilitySourceAndWinemacPatch() throws {

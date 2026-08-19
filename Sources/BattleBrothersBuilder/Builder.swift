@@ -53,11 +53,24 @@ public enum LockedDependencies {
         sha256: "1cf6760579502f87e591ff5c73a005ec50b3e4d6f507e8b038382d563c3175b9"
     )
 
-    public static let all = [template, engine, sevenZip]
+    public static let steamInstaller = LockedDependency(
+        name: "Valve Steam installer",
+        fileName: "SteamSetup.exe",
+        version: "2026-08-19",
+        url: URL(string: "https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe")!,
+        sha256: "7d3654531c32d941b8cae81c4137fc542172bfa9635f169cb392f245a0a12bcb"
+    )
+
+    public static let all = [template, engine, sevenZip, steamInstaller]
+}
+
+public enum BuildSource: Equatable, Sendable {
+    case gameFiles(URL)
+    case steam
 }
 
 public struct BuildOptions: Sendable {
-    public var source: URL
+    public var source: BuildSource
     public var outputDirectory: URL
     public var cacheDirectory: URL
     public var dependencyDirectory: URL?
@@ -68,7 +81,7 @@ public struct BuildOptions: Sendable {
     public var verbose: Bool
 
     public init(
-        source: URL,
+        source: BuildSource,
         outputDirectory: URL,
         cacheDirectory: URL,
         dependencyDirectory: URL? = nil,
@@ -441,7 +454,7 @@ enum WinemacPatcher {
 }
 
 public final class BattleBrothersBuilder {
-    public static let version = "0.1.0"
+    public static let version = "0.2.0"
 
     private let fileManager = FileManager.default
     private let options: BuildOptions
@@ -476,10 +489,20 @@ public final class BattleBrothersBuilder {
             runner: runner
         )
 
-        print("[1/8] Reading your game copy")
-        let gameRoot = try prepareGameSource(options.source, in: work, dependencies: dependencies)
-        try GameLayout.validateNoSymlinks(in: gameRoot)
-        let gameVersion = GameLayout.detectedVersion(from: options.source)
+        let gameRoot: URL?
+        let gameVersion: String?
+        switch options.source {
+        case let .gameFiles(source):
+            print("[1/8] Reading your game copy")
+            let root = try prepareGameSource(source, in: work, dependencies: dependencies)
+            try GameLayout.validateNoSymlinks(in: root)
+            gameRoot = root
+            gameVersion = GameLayout.detectedVersion(from: source)
+        case .steam:
+            print("[1/8] Preparing the Steam edition")
+            gameRoot = nil
+            gameVersion = nil
+        }
 
         print("[2/8] Getting verified macOS runtime")
         let templateArchive = try dependencies.file(for: LockedDependencies.template)
@@ -499,9 +522,11 @@ public final class BattleBrothersBuilder {
         print("[5/8] Installing the OpenGL compatibility layer")
         try installCompatibility(in: app, work: work)
 
-        print("[6/8] Copying your game and locking file access")
+        print("[6/8] Adding your game or Steam bootstrap and locking file access")
         try hardenPrefix(in: app)
-        try copyGame(from: gameRoot, into: app)
+        if let gameRoot {
+            try copyGame(from: gameRoot, into: app)
+        }
 
         print("[7/8] Signing and verifying the app")
         try signAndVerify(app)
@@ -531,16 +556,24 @@ public final class BattleBrothersBuilder {
             throw BuilderFailure.message("Xcode Command Line Tools are required. Install them with: xcode-select --install")
         }
 
-        var isDirectory: ObjCBool = false
-        guard fileManager.fileExists(atPath: options.source.path, isDirectory: &isDirectory) else {
-            throw BuilderFailure.message("Game copy not found: \(options.source.path)")
+        if case let .gameFiles(source) = options.source {
+            var isDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: source.path, isDirectory: &isDirectory) else {
+                throw BuilderFailure.message("Game copy not found: \(source.path)")
+            }
         }
 
         let capacity = try? fileManager.homeDirectoryForCurrentUser
             .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             .volumeAvailableCapacityForImportantUsage
-        if let capacity, capacity > 0, capacity < 8_000_000_000 {
-            throw BuilderFailure.message("At least 8 GB of free disk space is required to build the app and DMG.")
+        let requiredCapacity: Int64 = switch options.source {
+        case .gameFiles: 8_000_000_000
+        case .steam: 12_000_000_000
+        }
+        if let capacity, capacity > 0, capacity < requiredCapacity {
+            throw BuilderFailure.message(
+                "At least \(requiredCapacity / 1_000_000_000) GB of free disk space is required for this build."
+            )
         }
     }
 
@@ -613,14 +646,20 @@ public final class BattleBrothersBuilder {
         }
 
         plist["CFBundleExecutable"] = "launcher"
-        plist["CFBundleIdentifier"] = "io.github.kvyb.BattleBrothersForMacOS"
+        plist["CFBundleIdentifier"] = switch options.source {
+        case .gameFiles: "io.github.kvyb.BattleBrothersForMacOS"
+        case .steam: "io.github.kvyb.BattleBrothersForMacOS.Steam"
+        }
         plist["CFBundleName"] = "Battle Brothers"
         plist["CFBundleDisplayName"] = "Battle Brothers"
         plist["CFBundleShortVersionString"] = gameVersion ?? Self.version
         plist["CFBundleVersion"] = "1"
         plist["CFBundleIconFile"] = "BattleBrothers.icns"
         plist["LSMinimumSystemVersion"] = "13.0"
-        plist["Program Name and Path"] = "/BattleBrothers/win32/BattleBrothers.exe"
+        plist["Program Name and Path"] = switch options.source {
+        case .gameFiles: "/BattleBrothers/win32/BattleBrothers.exe"
+        case .steam: "/Program Files (x86)/Steam/steam.exe"
+        }
         plist["DXMT"] = 0
         plist["DXVK"] = 0
         plist["D3DMETAL"] = 0
@@ -652,7 +691,7 @@ public final class BattleBrothersBuilder {
             (try? launcher.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
             try fileManager.removeItem(at: launcher)
         }
-        try Launcher.script.write(to: launcher, atomically: true, encoding: .utf8)
+        try Launcher.script(for: options.source).write(to: launcher, atomically: true, encoding: .utf8)
         try fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: launcher.path)
     }
 
@@ -746,12 +785,14 @@ public final class BattleBrothersBuilder {
         try runner.run("/usr/bin/codesign", ["--force", "--deep", "--sign", "-", app.path])
         try runner.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
 
-        let required = [
+        var required = [
             "Contents/SharedSupport/rgtc_gl.dylib",
-            "Contents/SharedSupport/prefix/drive_c/BattleBrothers/win32/BattleBrothers.exe",
-            "Contents/SharedSupport/prefix/drive_c/BattleBrothers/data/data_001.dat",
             "Contents/Resources/BattleBrothers.icns"
         ]
+        if case .gameFiles = options.source {
+            required.append("Contents/SharedSupport/prefix/drive_c/BattleBrothers/win32/BattleBrothers.exe")
+            required.append("Contents/SharedSupport/prefix/drive_c/BattleBrothers/data/data_001.dat")
+        }
         for path in required where !fileManager.fileExists(atPath: app.appendingPathComponent(path).path) {
             throw BuilderFailure.message("Verification failed: \(path) is missing.")
         }
@@ -770,7 +811,12 @@ public final class BattleBrothersBuilder {
 
     private func publish(app: URL, gameVersion: String?, work: URL) throws -> BuildResult {
         let outputApp = options.outputDirectory.appendingPathComponent("Battle Brothers.app", isDirectory: true)
-        let dmgName = gameVersion.map { "Battle-Brothers-macOS-v\($0).dmg" } ?? "Battle-Brothers-macOS.dmg"
+        let dmgName: String
+        if case .steam = options.source {
+            dmgName = "Battle-Brothers-Steam-macOS.dmg"
+        } else {
+            dmgName = gameVersion.map { "Battle-Brothers-macOS-v\($0).dmg" } ?? "Battle-Brothers-macOS.dmg"
+        }
         let outputDMG = options.outputDirectory.appendingPathComponent(dmgName)
         let reportURL = options.outputDirectory.appendingPathComponent("BUILD-REPORT.txt")
 
@@ -790,7 +836,8 @@ public final class BattleBrothersBuilder {
             let dmgRoot = work.appendingPathComponent("dmg", isDirectory: true)
             try fileManager.createDirectory(at: dmgRoot, withIntermediateDirectories: true)
             try runner.run("/usr/bin/ditto", [outputApp.path, dmgRoot.appendingPathComponent("Battle Brothers.app").path])
-            try DmgReadme.text.write(to: dmgRoot.appendingPathComponent("README.txt"), atomically: true, encoding: .utf8)
+            try DmgReadme.text(for: options.source)
+                .write(to: dmgRoot.appendingPathComponent("README.txt"), atomically: true, encoding: .utf8)
             try report.write(to: dmgRoot.appendingPathComponent("BUILD-REPORT.txt"), atomically: true, encoding: .utf8)
             try fileManager.createSymbolicLink(
                 at: dmgRoot.appendingPathComponent("Applications"),
@@ -823,7 +870,7 @@ public final class BattleBrothersBuilder {
             "",
             "Builder: \(Self.version)",
             "Game version label: \(gameVersion ?? "not detected")",
-            "Input: local user-provided copy (path intentionally omitted)",
+            "Input: \(sourceReportLabel)",
             "Template: \(LockedDependencies.template.version)",
             "Template SHA-256: \(LockedDependencies.template.sha256)",
             "Wine runtime: \(LockedDependencies.engine.version)",
@@ -836,6 +883,13 @@ public final class BattleBrothersBuilder {
         if let dmgSHA { lines.append("DMG SHA-256: \(dmgSHA)") }
         lines.append("")
         return lines.joined(separator: "\n")
+    }
+
+    private var sourceReportLabel: String {
+        switch options.source {
+        case .gameFiles: "local user-provided copy (path intentionally omitted)"
+        case .steam: "Steam client bootstrap (game downloaded from the user's Steam account)"
+        }
     }
 
     private func wineEnvironment(contents: URL) -> [String: String] {
@@ -934,7 +988,14 @@ private final class DependencyStore {
 }
 
 public enum Launcher {
-    public static let script = #"""
+    public static func script(for source: BuildSource) -> String {
+        switch source {
+        case .gameFiles: gameFilesScript
+        case .steam: steamScript
+        }
+    }
+
+    public static let gameFilesScript = #"""
 #!/bin/sh
 
 CONTENTS_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
@@ -972,22 +1033,131 @@ exec "$CONTENTS_DIR/SharedSupport/wswine/bin/wine" \
   'C:\BattleBrothers\win32\BattleBrothers.exe' \
   "$@" >> "$LOG_DIR/launcher.log" 2>&1
 """#
+
+    public static var steamScript: String {
+        steamScriptTemplate
+            .replacingOccurrences(of: "__STEAM_INSTALLER_URL__", with: LockedDependencies.steamInstaller.url.absoluteString)
+            .replacingOccurrences(of: "__STEAM_INSTALLER_SHA256__", with: LockedDependencies.steamInstaller.sha256)
+    }
+
+    private static let steamScriptTemplate = #"""
+#!/bin/sh
+
+CONTENTS_DIR="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+PREFIX="$CONTENTS_DIR/SharedSupport/prefix"
+WINE="$CONTENTS_DIR/SharedSupport/wswine/bin/wine"
+WINDOWS_USER=""
+for USER_DIR in "$PREFIX"/drive_c/users/*; do
+  [ -d "$USER_DIR" ] || continue
+  [ "$(basename "$USER_DIR")" = "Public" ] && continue
+  WINDOWS_USER="$(basename "$USER_DIR")"
+  break
+done
+[ -n "$WINDOWS_USER" ] || WINDOWS_USER="$(id -un)"
+
+LOG_DIR="$PREFIX/drive_c/users/$WINDOWS_USER/AppData/Roaming/Battle Brothers/macOS-wrapper"
+BUNDLED_FACADE="$CONTENTS_DIR/SharedSupport/rgtc_gl.dylib"
+SYSTEM_FACADE="/Users/Shared/rgtc_gl.dylib"
+STEAM_DIR="$PREFIX/drive_c/Program Files (x86)/Steam"
+STEAM_EXE="$STEAM_DIR/steam.exe"
+APP_MANIFEST="$STEAM_DIR/steamapps/appmanifest_365360.acf"
+SETUP_DIR="$PREFIX/drive_c/users/$WINDOWS_USER/AppData/Local/Temp"
+SETUP="$SETUP_DIR/SteamSetup.exe"
+
+mkdir -p "$LOG_DIR"
+if [ ! -f "$SYSTEM_FACADE" ] || ! /usr/bin/cmp -s "$BUNDLED_FACADE" "$SYSTEM_FACADE"; then
+  /usr/bin/ditto "$BUNDLED_FACADE" "$SYSTEM_FACADE" || exit 1
+fi
+
+export WINEPREFIX="$PREFIX"
+export PATH="$CONTENTS_DIR/SharedSupport/wswine/bin:/usr/bin:/bin"
+export DYLD_FALLBACK_LIBRARY_PATH="$CONTENTS_DIR/SharedSupport/wswine/lib:$CONTENTS_DIR/Frameworks"
+export WINEDLLOVERRIDES="opengl32=b;mscoree,mshtml="
+export WINEESYNC=1
+export WINEMSYNC=1
+export WINEDEBUG=-all
+unset GALLIUM_DRIVER MESA_LOADER_DRIVER_OVERRIDE LIBGL_ALWAYS_SOFTWARE
+unset DXMT_LOG_LEVEL DXMT_LOG_PATH
+
+show_message() {
+  /usr/bin/osascript - "$1" <<'APPLESCRIPT'
+on run argv
+  display dialog (item 1 of argv) with title "Battle Brothers for macOS" buttons {"OK"} default button "OK"
+end run
+APPLESCRIPT
+}
+
+if [ ! -f "$STEAM_EXE" ]; then
+  show_message "First launch will install Valve's official Steam client. Sign in to the account that owns Battle Brothers when Steam opens."
+  mkdir -p "$SETUP_DIR"
+
+  if ! /usr/bin/curl --fail --location --retry 3 --retry-all-errors --progress-bar --output "$SETUP" \
+    '__STEAM_INSTALLER_URL__'; then
+    show_message "Steam could not be downloaded. Check your internet connection and open Battle Brothers again."
+    exit 1
+  fi
+
+  ACTUAL_SHA="$(/usr/bin/shasum -a 256 "$SETUP" | /usr/bin/awk '{print $1}')"
+  if [ "$ACTUAL_SHA" != '__STEAM_INSTALLER_SHA256__' ]; then
+    rm -f "$SETUP"
+    show_message "Valve changed the Steam installer. For safety, update Battle Brothers for macOS before trying again."
+    exit 1
+  fi
+
+  if ! "$WINE" "$SETUP" /S >> "$LOG_DIR/launcher.log" 2>&1; then
+    show_message "Steam installation failed. Open Battle Brothers again to retry."
+    exit 1
+  fi
+  rm -f "$SETUP"
+
+  if [ ! -f "$STEAM_EXE" ]; then
+    show_message "Steam installation did not finish. Open Battle Brothers again to retry."
+    exit 1
+  fi
+fi
+
+cd "$STEAM_DIR" || exit 1
+
+if [ ! -f "$APP_MANIFEST" ]; then
+  show_message "Steam will open the Battle Brothers install screen. Sign in, install the game, then open this app again to play."
+  exec "$WINE" "$STEAM_EXE" 'steam://install/365360' >> "$LOG_DIR/launcher.log" 2>&1
+fi
+
+exec "$WINE" "$STEAM_EXE" -applaunch 365360 "$@" >> "$LOG_DIR/launcher.log" 2>&1
+"""#
 }
 
 private enum DmgReadme {
-    static let text = """
-    BATTLE BROTHERS FOR MACOS
+    static func text(for source: BuildSource) -> String {
+        switch source {
+        case .gameFiles:
+            """
+            BATTLE BROTHERS FOR MACOS
 
-    1. Drag Battle Brothers.app to Applications.
-    2. Open it.
-    3. If macOS blocks the first launch, right-click the app and choose Open.
+            1. Drag Battle Brothers.app to Applications.
+            2. Open it.
+            3. If macOS blocks the first launch, right-click the app and choose Open.
 
-    Back up saves before replacing this app. They are stored under:
-    Contents/SharedSupport/prefix/drive_c/users/<user>/AppData/Roaming/Battle Brothers/
+            Back up saves before replacing this app. They are stored under:
+            Contents/SharedSupport/prefix/drive_c/users/<user>/AppData/Roaming/Battle Brothers/
 
-    This is an unofficial compatibility wrapper built from your own Windows copy.
-    Do not redistribute this DMG because it contains your copy of the game.
-    """
+            This is an unofficial compatibility wrapper built from your own Windows copy.
+            Do not redistribute this DMG because it contains your copy of the game.
+            """
+        case .steam:
+            """
+            BATTLE BROTHERS FOR MACOS - STEAM
+
+            1. Drag Battle Brothers.app to Applications.
+            2. Open it.
+            3. Steam installs. Sign in and install Battle Brothers when prompted.
+            4. Open Battle Brothers.app again to play.
+
+            Your password and Steam Guard stay inside Valve's Steam client.
+            This is an unofficial compatibility wrapper. No game files are included.
+            """
+        }
+    }
 }
 
 public func sha256(of url: URL) throws -> String {
