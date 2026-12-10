@@ -31,10 +31,10 @@ public struct LockedDependency: Equatable, Sendable {
 public enum LockedDependencies {
     public static let template = LockedDependency(
         name: "Sikarugir wrapper template",
-        fileName: "Template-1.0.11.tar.xz",
-        version: "1.0.11",
-        url: URL(string: "https://github.com/Sikarugir-App/Wrapper/releases/download/v1.0/Template-1.0.11.tar.xz")!,
-        sha256: "9fa15479e7ff6abd99c1d07be285fb95f41fc6991586502427152b1f7d6ccb8a"
+        fileName: "Template-1.0.30.tar.xz",
+        version: "1.0.30",
+        url: URL(string: "https://github.com/Sikarugir-App/Template/releases/download/v1.0/Template-1.0.30.tar.xz")!,
+        sha256: "addfb59e7eebf19a8a5cd119f968c73c6ab81ef0b3f6b47d4ebc74383e920eca"
     )
 
     public static let engine = LockedDependency(
@@ -619,12 +619,13 @@ public final class BattleBrothersBuilder {
         try runner.run("/usr/bin/tar", ["-xf", templateArchive.path, "-C", templateRoot.path])
         try runner.run("/usr/bin/tar", ["-xf", engineArchive.path, "-C", engineRoot.path])
 
-        let originalApp = templateRoot.appendingPathComponent("Template-1.0.11.app", isDirectory: true)
+        let templateAppName = "Template-\(LockedDependencies.template.version).app"
+        let originalApp = templateRoot.appendingPathComponent(templateAppName, isDirectory: true)
         let app = work.appendingPathComponent("Battle Brothers.app", isDirectory: true)
         let engine = engineRoot.appendingPathComponent("wswine.bundle", isDirectory: true)
         let installedEngine = app.appendingPathComponent("Contents/SharedSupport/wswine", isDirectory: true)
         guard fileManager.fileExists(atPath: originalApp.path) else {
-            throw BuilderFailure.message("Verified template did not contain Template-1.0.11.app.")
+            throw BuilderFailure.message("Verified template did not contain \(templateAppName).")
         }
         guard fileManager.fileExists(atPath: engine.appendingPathComponent("bin/wine").path) else {
             throw BuilderFailure.message("Verified engine archive did not contain wswine.bundle.")

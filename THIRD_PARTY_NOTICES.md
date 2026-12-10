@@ -6,7 +6,7 @@ The CLI downloads these checksum-pinned components from their linked release pag
 
 | Component | Version | Source | License |
 |---|---:|---|---|
-| Sikarugir wrapper template | 1.0.11 | [Sikarugir-App/Wrapper](https://github.com/Sikarugir-App/Wrapper/releases/tag/v1.0) | Publisher terms and bundled component licenses |
+| Sikarugir wrapper template | 1.0.30 | [Sikarugir-App/Template](https://github.com/Sikarugir-App/Template/releases/tag/v1.0) | Publisher terms and bundled component licenses |
 | Sikarugir Wine engine | WS12WineSikarugir10.0_6 | [Sikarugir-App/Engines](https://github.com/Sikarugir-App/Engines/releases/tag/v1.0) | Wine and bundled component licenses |
 | 7-Zip | 26.02 | [ip7z/7zip](https://github.com/ip7z/7zip/releases/tag/26.02) | LGPL-2.1-or-later with unRAR restriction; BSD portions |
 | Valve Steam installer | 2026-08-19 snapshot | [Valve](https://cdn.cloudflare.steamstatic.com/client/installer/SteamSetup.exe) | Valve/Steam terms |
