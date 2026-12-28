@@ -136,6 +136,7 @@ final class BuilderTests: XCTestCase {
 
     func testBundledCompatibilitySourceAndWinemacPatch() throws {
         XCTAssertTrue(try CompatibilityResources.facadeSource().contains("void glShaderSource"))
+        XCTAssertTrue(try CompatibilityResources.facadeSource().contains("void glReadPixels"))
         let original = try Data(contentsOf: CompatibilityResources.winemac)
         let patched = try WinemacPatcher.patch(original)
         XCTAssertNotEqual(original, patched)
