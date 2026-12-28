@@ -20,6 +20,8 @@
 #          it; BB supplies them through the float path)
 #        - routes fixed-function gl_Vertex (glVertexPointer) to a generic attrib
 #        - remaps legacy ALPHA/LUMINANCE textures to R8/RG8 + swizzle (gone in core)
+#        - answers the GL_ALPHA pixel read that tells BB whether the mouse is over
+#          the UI (gone in core; without it, clicks on the UI also hit the map)
 #        - disables the stray stencil test that would reject the final composite
 #        - advertises RGTC + framebuffer extensions so the renderer starts
 #   2. Patches winemac.so (pattern-based, version-robust):
@@ -127,6 +129,7 @@ cat > "$TMP/rgtc_gl.c" <<'RGTC_GL_SOURCE_EOF'
  *   6. legacy ALPHA/LUMINANCE textures   -> R8/RG8 + swizzle (gone in core)
  *   7. the game's final composite quad     -> stray stencil test disabled so it lands
  *   8. RGTC + framebuffer capability queries -> advertised via glGetString / glGetIntegerv
+ *   9. glReadPixels(GL_ALPHA)            -> read as RGBA, alpha handed back (gone in core)
  */
 
 #include <stdint.h>
@@ -337,6 +340,25 @@ __attribute__((visibility("default")))
 void glTexSubImage2D(GLenum t,GLint l,GLint xo,GLint yo,GLsizei w,GLsizei h,GLenum f,GLenum ty,const void* d){
     GLenum nf=f; if(f==0x1906||f==0x1909)nf=GL_RED; else if(f==0x190A)nf=GL_RG;
     if(r_TexSubImage2D)r_TexSubImage2D(t,l,xo,yo,w,h,nf,ty,d);
+}
+
+/* ---------- glReadPixels(GL_ALPHA): is the mouse over the UI? ------------- */
+/* Every frame the game reads the UI pixel under the mouse as GL_ALPHA to decide whether
+ * the UI or the map gets the mouse. Core profile rejects that format (GL_INVALID_ENUM)
+ * and leaves the game's byte at 0, "not over the UI", so hovering and clicking the UI
+ * also hits the ground tile behind it. Read RGBA and hand back the alpha channel. */
+__attribute__((visibility("default")))
+void glReadPixels(GLint x,GLint y,GLsizei w,GLsizei h,GLenum f,GLenum ty,void* d){
+    static void(*r)(GLint,GLint,GLsizei,GLsizei,GLenum,GLenum,void*)=0;
+    if(!r)r=dlsym(g_gl,"glReadPixels");
+    if(!r)return;
+    if(f==0x1906/*GL_ALPHA*/ && ty==GL_UNSIGNED_BYTE && w==1 && h==1 && d){
+        GLubyte px[4]={0,0,0,0};
+        r(x,y,1,1,0x1908/*GL_RGBA*/,GL_UNSIGNED_BYTE,px);
+        *(GLubyte*)d=px[3];
+        return;
+    }
+    r(x,y,w,h,f,ty,d);
 }
 
 /* ---------- GLSL 130 -> 150: upgrade compatibility shaders to core profile -- */
